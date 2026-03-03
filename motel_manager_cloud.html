@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Motel Manager</title>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;0,700;1,400&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root {
+  --night: #0d1117;
+  --panel: #161b22;
+  --card: #1c2333;
+  --border: #30363d;
+  --accent: #f0a500;
+  --accent2: #e05a2b;
+  --green: #3fb950;
+  --blue: #58a6ff;
+  --red: #f85149;
+  --muted: #8b949e;
+  --text: #e6edf3;
+  --text2: #c9d1d9;
+  --booking-blue: #003580;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+body { font-family: 'DM Sans', sans-serif; background: var(--night); color: var(--text); min-height: 100vh; }
+
+/* TOAST */
+.toast {
+  position: fixed; top: 20px; left: 50%; transform: translateX(-50%) translateY(-80px);
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 10px 20px; font-size: 13px; font-weight: 600; z-index: 999;
+  transition: transform 0.3s cubic-bezier(0.34,1.56,0.64,1); white-space: nowrap;
+  box-shadow: 0 8px 32px rgba(0,0,0,0.4);
+}
+.toast.show { transform: translateX(-50%) translateY(0); }
+.toast.success { border-color: var(--green); color: var(--green); }
+.toast.error { border-color: var(--red); color: var(--red); }
+.toast.info { border-color: var(--accent); color: var(--accent); }
+
+/* SYNC INDICATOR */
+.sync-dot {
+  width: 7px; height: 7px; border-radius: 50%; background: var(--muted);
+  display: inline-block; margin-left: 6px; vertical-align: middle;
+  transition: background 0.3s;
+}
+.sync-dot.syncing { background: var(--accent); animation: pulse 1s infinite; }
+.sync-dot.ok { background: var(--green); }
+.sync-dot.err { background: var(--red); }
+@keyframes pulse { 0%,100%{opacity:1} 50%{opacity:0.4} }
+
+/* LOADER */
+.loader-overlay {
+  position: fixed; inset: 0; background: var(--night);
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  z-index: 500; gap: 16px;
+}
+.loader-title { font-family: 'DM Serif Display', serif; font-size: 28px; color: var(--accent); }
+.loader-sub { font-size: 13px; color: var(--muted); }
+.spinner {
+  width: 36px; height: 36px; border: 3px solid var(--border);
+  border-top-color: var(--accent); border-radius: 50%; animation: spin 0.8s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* HEADER */
+header {
+  background: var(--panel); border-bottom: 1px solid var(--border);
+  padding: 14px 16px 10px; position: sticky; top: 0; z-index: 100;
+}
+.header-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+.hotel-name { font-family: 'DM Serif Display', serif; font-size: 20px; color: var(--accent); }
+.header-right { text-align: right; }
+.header-date-day { font-size: 14px; font-weight: 600; color: var(--text); }
+.header-date-sub { font-size: 11px; color: var(--muted); }
+.stats-bar { display: grid; grid-template-columns: repeat(4,1fr); gap: 7px; }
+.stat-pill { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 7px 8px; text-align: center; }
+.stat-pill .val { font-size: 17px; font-weight: 700; color: var(--accent); line-height: 1; }
+.stat-pill .lbl { font-size: 9px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-top: 2px; }
+.stat-pill.green .val { color: var(--green); }
+.stat-pill.blue .val { color: var(--blue); }
+.stat-pill.red .val { color: var(--red); }
+
+/* TAB BAR */
+.tab-bar {
+  display: flex; background: var(--panel); border-bottom: 1px solid var(--border);
+  overflow-x: auto; scrollbar-width: none;
+}
+.tab-bar::-webkit-scrollbar { display: none; }
+.tab {
+  flex: 1; min-width: 72px; padding: 11px 6px; text-align: center;
+  font-size: 11px; font-weight: 600; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.5px; cursor: pointer;
+  border-bottom: 2px solid transparent; transition: all 0.2s; white-space: nowrap;
+}
+.tab.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* MAIN */
+main { padding: 12px; padding-bottom: 80px; }
+.view { display: none; }
+.view.active { display: block; }
+
+/* ROOM CARDS */
+.rooms-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (min-width: 768px) { .rooms-grid { grid-template-columns: repeat(4,1fr); } }
+.room-card {
+  background: var(--card); border: 1.5px solid var(--border);
+  border-radius: 14px; overflow: hidden; cursor: pointer;
+  transition: transform 0.15s, border-color 0.2s; animation: fadeIn 0.3s ease both;
+}
+@keyframes fadeIn { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+.room-card:active { transform: scale(0.97); }
+.room-card.occupied { border-color: var(--accent2); }
+.room-card.checkin-today { border-color: var(--green); }
+.room-card.checkout-today { border-color: var(--blue); }
+.room-header { padding: 10px 12px 6px; display: flex; justify-content: space-between; align-items: flex-start; }
+.room-num { font-family: 'DM Serif Display', serif; font-size: 30px; color: var(--text); line-height: 1; }
+.room-status-dot { width: 9px; height: 9px; border-radius: 50%; background: var(--border); margin-top: 5px; flex-shrink: 0; }
+.room-card.occupied .room-status-dot { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); }
+.room-card.checkin-today .room-status-dot { background: var(--green); box-shadow: 0 0 8px var(--green); }
+.room-card.checkout-today .room-status-dot { background: var(--blue); box-shadow: 0 0 8px var(--blue); }
+.room-body { padding: 0 12px 12px; }
+.room-type-label { font-size: 10px; color: var(--muted); margin-bottom: 4px; }
+.guest-name { font-size: 13px; font-weight: 600; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 3px; }
+.room-meta { font-size: 10px; color: var(--muted); margin-bottom: 2px; }
+.room-rate-badge { display: inline-block; background: var(--night); border: 1px solid var(--border); border-radius: 6px; padding: 3px 7px; font-size: 11px; font-weight: 700; color: var(--accent); margin-top: 5px; }
+.vacant-label { font-size: 12px; color: var(--muted); font-style: italic; }
+.ota-badge { display: inline-block; padding: 2px 6px; border-radius: 4px; font-size: 9px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.4px; }
+.ota-BK { background: var(--booking-blue); color: white; }
+.ota-DIR { background: #1a3a1a; color: var(--green); }
+.ota-WI { background: #3a2a00; color: var(--accent); }
+.ota-OTH { background: #2a1a3a; color: #b794f4; }
+.pay-badge { display: inline-block; padding: 2px 7px; border-radius: 20px; font-size: 10px; font-weight: 700; text-transform: uppercase; }
+.pay-paid { background: rgba(63,185,80,0.15); color: var(--green); }
+.pay-pending { background: rgba(240,165,0,0.15); color: var(--accent); }
+.pay-auth { background: rgba(88,166,255,0.15); color: var(--blue); }
+.pay-noshow { background: rgba(248,81,73,0.15); color: var(--red); }
+
+/* MODAL */
+.modal-overlay {
+  display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.75);
+  z-index: 200; backdrop-filter: blur(6px); align-items: flex-end; justify-content: center;
+}
+.modal-overlay.open { display: flex; }
+.modal {
+  background: var(--panel); border: 1px solid var(--border); border-radius: 20px 20px 0 0;
+  width: 100%; max-width: 680px; max-height: 92vh; overflow-y: auto;
+  -webkit-overflow-scrolling: touch; padding: 18px 18px 32px;
+  animation: slideUp 0.3s cubic-bezier(0.34,1.56,0.64,1);
+}
+@keyframes slideUp { from { transform: translateY(100%); opacity:0; } to { transform:none; opacity:1; } }
+.modal-handle { width: 36px; height: 4px; background: var(--border); border-radius: 2px; margin: 0 auto 14px; }
+.modal-title { font-family: 'DM Serif Display', serif; font-size: 20px; color: var(--accent); margin-bottom: 14px; }
+.stay-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 12px; }
+.stay-btn { padding: 10px; border: 1.5px solid var(--border); border-radius: 10px; background: var(--card); color: var(--muted); font-family: 'DM Sans', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; text-align: center; transition: all 0.2s; }
+.stay-btn.active { border-color: var(--accent); color: var(--accent); background: rgba(240,165,0,0.08); }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px; }
+.form-row.full { grid-template-columns: 1fr; }
+.field label { display: block; font-size: 10px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.6px; margin-bottom: 5px; }
+.field input, .field select, .field textarea {
+  width: 100%; background: var(--card); border: 1.5px solid var(--border);
+  border-radius: 10px; padding: 10px 12px; font-size: 15px;
+  font-family: 'DM Sans', sans-serif; color: var(--text); outline: none;
+  -webkit-appearance: none; transition: border-color 0.2s;
+}
+.field input:focus, .field select:focus, .field textarea:focus { border-color: var(--accent); }
+.field select option { background: var(--card); }
+.field textarea { resize: none; height: 60px; font-size: 13px; }
+.calc-box {
+  background: var(--night); border: 1.5px solid var(--accent); border-radius: 12px;
+  padding: 12px 16px; margin: 12px 0; display: flex; justify-content: space-between; align-items: center;
+}
+.calc-box .label { font-size: 12px; color: var(--muted); }
+.calc-box .breakdown { font-size: 11px; color: var(--muted); margin-top: 2px; }
+.calc-box .amount { font-size: 26px; font-weight: 700; color: var(--accent); }
+.commission-section { margin-top: -6px; margin-bottom: 10px; }
+.commission-line { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); padding: 4px 16px; border-top: 1px solid var(--border); }
+.commission-line.net { color: var(--green); }
+.commission-line.net span:last-child { color: var(--green); font-weight: 700; }
+.commission-line span:last-child { color: var(--red); }
+.modal-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 14px; }
+.btn { padding: 14px; border-radius: 12px; border: none; font-family: 'DM Sans', sans-serif; font-size: 15px; font-weight: 700; cursor: pointer; transition: all 0.15s; }
+.btn:active { transform: scale(0.97); }
+.btn-primary { background: var(--accent); color: var(--night); }
+.btn-primary:disabled { background: var(--muted); cursor: not-allowed; }
+.btn-danger { background: rgba(248,81,73,0.12); color: var(--red); border: 1.5px solid var(--red); }
+.btn-ghost { background: var(--card); color: var(--muted); border: 1.5px solid var(--border); }
+
+/* BOOKINGS LIST */
+.section-title { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.8px; margin: 14px 0 8px; }
+.booking-item {
+  background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+  padding: 12px 14px; margin-bottom: 8px; display: flex; justify-content: space-between;
+  align-items: center; cursor: pointer; transition: border-color 0.2s;
+}
+.booking-item:active { transform: scale(0.99); }
+.booking-item:hover { border-color: var(--accent); }
+.booking-left .name { font-size: 14px; font-weight: 600; color: var(--text); }
+.booking-left .sub { font-size: 11px; color: var(--muted); margin-top: 3px; }
+.booking-right { text-align: right; flex-shrink: 0; margin-left: 12px; }
+.booking-right .amount { font-size: 16px; font-weight: 700; color: var(--accent); }
+.booking-right .room-lbl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+/* SUMMARY */
+.summary-card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; margin-bottom: 10px; }
+.summary-row { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.summary-row:last-child { border-bottom: none; }
+.summary-row .key { color: var(--muted); }
+.summary-row .val { font-weight: 600; color: var(--text); }
+.summary-row .val.green { color: var(--green); }
+.summary-row .val.red { color: var(--red); }
+.summary-row .val.accent { color: var(--accent); }
+
+/* SETTINGS */
+.settings-block { background: var(--card); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; margin-bottom: 10px; }
+.settings-row { display: flex; justify-content: space-between; align-items: center; padding: 12px 14px; border-bottom: 1px solid var(--border); font-size: 13px; }
+.settings-row:last-child { border-bottom: none; }
+.settings-row .key { color: var(--text2); flex: 1; }
+.settings-row input[type="text"],
+.settings-row input[type="number"] {
+  background: var(--night); border: 1px solid var(--border); border-radius: 8px;
+  padding: 6px 10px; font-size: 13px; font-family: 'DM Sans', sans-serif;
+  color: var(--text); width: 130px; text-align: right; outline: none;
+}
+.settings-row input:focus { border-color: var(--accent); }
+
+/* EMPTY STATE */
+.empty-state { text-align: center; padding: 48px 20px; color: var(--muted); }
+.empty-state .icon { font-size: 44px; margin-bottom: 12px; }
+.empty-state p { font-size: 14px; }
+</style>
+</head>
+<body>
+
+<!-- LOADER -->
+<div class="loader-overlay" id="loader">
+  <div class="spinner"></div>
+  <div class="loader-title">Motel Manager</div>
+  <div class="loader-sub" id="loader-msg">Connecting to database…</div>
+</div>
+
+<!-- TOAST -->
+<div class="toast" id="toast"></div>
+
+<header>
+  <div class="header-top">
+    <div class="hotel-name" id="hotel-name">🏨 Motel Manager <span class="sync-dot" id="sync-dot"></span></div>
+    <div class="header-right">
+      <div class="header-date-day" id="hdr-day"></div>
+      <div class="header-date-sub" id="hdr-date"></div>
+    </div>
+  </div>
+  <div class="stats-bar">
+    <div class="stat-pill"><div class="val" id="stat-occ">—</div><div class="lbl">Occupied</div></div>
+    <div class="stat-pill green"><div class="val" id="stat-rev">—</div><div class="lbl">Revenue</div></div>
+    <div class="stat-pill blue"><div class="val" id="stat-net">—</div><div class="lbl">Net Rev</div></div>
+    <div class="stat-pill red"><div class="val" id="stat-comm">—</div><div class="lbl">Commission</div></div>
+  </div>
+</header>
+
+<div class="tab-bar">
+  <div class="tab active" data-tab="rooms" onclick="switchTab(this,'rooms')">Rooms</div>
+  <div class="tab" data-tab="bookings" onclick="switchTab(this,'bookings')">Bookings</div>
+  <div class="tab" data-tab="summary" onclick="switchTab(this,'summary')">Summary</div>
+  <div class="tab" data-tab="settings" onclick="switchTab(this,'settings')">Settings</div>
+</div>
+
+<main>
+  <div class="view active" id="view-rooms">
+    <div class="rooms-grid" id="rooms-grid"></div>
+  </div>
+
+  <div class="view" id="view-bookings">
+    <p class="section-title">Today's Active Bookings</p>
+    <div id="bookings-list"></div>
+  </div>
+
+  <div class="view" id="view-summary">
+    <p class="section-title">Daily Summary</p>
+    <div class="summary-card" id="sum-main"></div>
+    <p class="section-title">By OTA Source</p>
+    <div class="summary-card" id="sum-ota"></div>
+    <p class="section-title">Room Breakdown</p>
+    <div class="summary-card" id="sum-rooms"></div>
+  </div>
+
+  <div class="view" id="view-settings">
+    <p class="section-title">Property</p>
+    <div class="settings-block">
+      <div class="settings-row">
+        <span class="key">Motel Name</span>
+        <input type="text" id="set-name" placeholder="My Motel" onchange="saveSetting('motel_name', this.value)">
+      </div>
+    </div>
+    <p class="section-title">OTA Commission</p>
+    <div class="settings-block">
+      <div class="settings-row">
+        <span class="key">Booking.com Rate (%)</span>
+        <input type="number" id="set-comm" value="15" min="0" max="30" onchange="saveSetting('bk_commission', parseFloat(this.value)||15)">
+      </div>
+    </div>
+    <p class="section-title">Room Rates & Labels</p>
+    <div class="settings-block" id="room-settings"></div>
+  </div>
+</main>
+
+<!-- BOOKING MODAL -->
+<div class="modal-overlay" id="modal" onclick="outsideClose(event)">
+  <div class="modal" id="modal-inner">
+    <div class="modal-handle"></div>
+    <div class="modal-title" id="modal-title">Room 101</div>
+    <div class="stay-toggle">
+      <button class="stay-btn active" id="btn-nightly" onclick="setStay('nightly')">🌙 Nightly</button>
+      <button class="stay-btn" id="btn-hourly" onclick="setStay('hourly')">⏰ Hourly</button>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>Guest Name</label><input type="text" id="f-guest" placeholder="Full name" autocomplete="off"></div>
+      <div class="field"><label>OTA Source</label>
+        <select id="f-ota" onchange="calcTotal()">
+          <option value="DIR">Direct Booking</option>
+          <option value="BK">Booking.com</option>
+          <option value="WI">Walk-in</option>
+          <option value="OTH">Other OTA</option>
+        </select>
+      </div>
+    </div>
+    <!-- NIGHTLY -->
+    <div id="nightly-fields">
+      <div class="form-row">
+        <div class="field"><label>Check-in Date</label><input type="date" id="f-checkin" onchange="calcTotal()"></div>
+        <div class="field"><label>Check-out Date</label><input type="date" id="f-checkout" onchange="calcTotal()"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>Rate per Night ($)</label><input type="number" id="f-rate" placeholder="0.00" min="0" step="0.01" oninput="calcTotal()"></div>
+        <div class="field"><label>Booking ID</label><input type="text" id="f-bookingid" placeholder="e.g. BK-12345678"></div>
+      </div>
+    </div>
+    <!-- HOURLY -->
+    <div id="hourly-fields" style="display:none">
+      <div class="form-row">
+        <div class="field"><label>Check-in Time</label><input type="time" id="f-timein" onchange="calcTotal()"></div>
+        <div class="field"><label>Check-out Time</label><input type="time" id="f-timeout" onchange="calcTotal()"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label>Rate per Hour ($)</label><input type="number" id="f-hourlyrate" placeholder="0.00" min="0" step="0.01" oninput="calcTotal()"></div>
+        <div class="field"><label>Minimum Hours</label><input type="number" id="f-minhours" value="1" min="1" oninput="calcTotal()"></div>
+      </div>
+    </div>
+    <!-- CALC -->
+    <div class="calc-box">
+      <div><div class="label">Total Charge</div><div class="breakdown" id="calc-break">—</div></div>
+      <div class="amount" id="calc-amt">$0.00</div>
+    </div>
+    <div class="commission-section" id="comm-section" style="display:none">
+      <div class="commission-line"><span>Booking.com Commission</span><span id="comm-val">-$0.00</span></div>
+      <div class="commission-line net"><span>Net Revenue</span><span id="net-val">$0.00</span></div>
+    </div>
+    <div class="form-row">
+      <div class="field"><label>Payment Status</label>
+        <select id="f-payment">
+          <option value="paid">✓ Paid</option>
+          <option value="pending">⏳ Pending</option>
+          <option value="auth">💳 Card Auth</option>
+          <option value="noshow">❌ No Show</option>
+        </select>
+      </div>
+      <div class="field"><label>Notes</label><input type="text" id="f-notes" placeholder="Late checkout, extra bed…"></div>
+    </div>
+    <div class="modal-actions" id="modal-actions">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="save-btn" onclick="saveBooking()">Save Booking</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ─── SUPABASE ─────────────────────────────────────────────
+const SUPABASE_URL = 'https://ykbkzuyjfwuhrwgjanrf.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_0o1KYeX0LWxq7frL0ZcoCw_G_LSryl_';
+const sb = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+
+// ─── STATE ────────────────────────────────────────────────
+const ROOMS = [101,102,103,104,105,106,107,108];
+let bookings = [];
+let settings = {
+  motel_name: 'My Motel', bk_commission: 15,
+  room_rates: {}, hourly_rates: {}, room_labels: {}
+};
+let currentRoom = null, editingId = null, stayType = 'nightly';
+let saving = false;
+
+// ─── UTILS ────────────────────────────────────────────────
+const todayStr = () => new Date().toISOString().split('T')[0];
+const fmt$ = n => parseFloat(n||0).toLocaleString('en-AU',{minimumFractionDigits:2,maximumFractionDigits:2});
+const shortMoney = n => n >= 1000 ? '$'+(n/1000).toFixed(1)+'k' : '$'+Math.round(n);
+const fmtDate = s => s ? s.split('-').slice(1).reverse().join('/') : '';
+
+function showToast(msg, type='info') {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.className = `toast ${type}`;
+  t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 2800);
+}
+
+function setSyncDot(state) {
+  const d = document.getElementById('sync-dot');
+  d.className = 'sync-dot ' + state;
+}
+
+// ─── INIT ─────────────────────────────────────────────────
+async function init() {
+  const today = new Date();
+  const days = ['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'];
+  document.getElementById('hdr-day').textContent = days[today.getDay()];
+  document.getElementById('hdr-date').textContent = today.toLocaleDateString('en-AU',{day:'numeric',month:'short',year:'numeric'});
+
+  try {
+    document.getElementById('loader-msg').textContent = 'Loading settings…';
+    await loadSettings();
+    document.getElementById('loader-msg').textContent = 'Loading bookings…';
+    await loadBookings();
+    setSyncDot('ok');
+  } catch(e) {
+    setSyncDot('err');
+    showToast('Could not connect to database', 'error');
+    console.error(e);
+  }
+
+  document.getElementById('loader').style.display = 'none';
+  renderRooms();
+  updateStats();
+
+  // Realtime subscription
+  sb.channel('bookings-changes')
+    .on('postgres_changes', { event: '*', schema: 'public', table: 'bookings' }, async () => {
+      setSyncDot('syncing');
+      await loadBookings();
+      setSyncDot('ok');
+      renderRooms();
+      updateStats();
+      const active = document.querySelector('.tab.active')?.dataset.tab;
+      if(active === 'bookings') renderBookings();
+      if(active === 'summary') renderSummary();
+    })
+    .subscribe();
+}
+
+// ─── DATA LOADING ─────────────────────────────────────────
+async function loadSettings() {
+  const { data, error } = await sb.from('settings').select('*');
+  if(error) throw error;
+  data.forEach(row => {
+    const v = row.value;
+    if(row.key === 'motel_name') settings.motel_name = typeof v === 'string' ? v : v;
+    if(row.key === 'bk_commission') settings.bk_commission = parseFloat(v);
+    if(row.key === 'room_rates') settings.room_rates = v;
+    if(row.key === 'hourly_rates') settings.hourly_rates = v;
+    if(row.key === 'room_labels') settings.room_labels = v;
+  });
+  document.getElementById('hotel-name').innerHTML = '🏨 ' + settings.motel_name + ' <span class="sync-dot ok" id="sync-dot"></span>';
+}
+
+async function loadBookings() {
+  const today = todayStr();
+  const { data, error } = await sb.from('bookings').select('*')
+    .or(`checkout.gt.${today},and(stay_type.eq.hourly,date.eq.${today})`)
+    .order('created_at', { ascending: false });
+  if(error) throw error;
+  bookings = data || [];
+}
+
+async function saveSetting(key, value) {
+  setSyncDot('syncing');
+  const { error } = await sb.from('settings').upsert({ key, value }, { onConflict: 'key' });
+  if(error) { showToast('Failed to save setting', 'error'); setSyncDot('err'); return; }
+  if(key === 'motel_name') document.getElementById('hotel-name').innerHTML = '🏨 ' + value + ' <span class="sync-dot ok" id="sync-dot"></span>';
+  if(key === 'bk_commission') settings.bk_commission = parseFloat(value);
+  setSyncDot('ok');
+  showToast('Setting saved ✓', 'success');
+}
+
+async function saveRoomSetting(type, room, val) {
+  const key = type === 'night' ? 'room_rates' : type === 'hour' ? 'hourly_rates' : 'room_labels';
+  const current = { ...settings[key === 'room_rates' ? 'room_rates' : key === 'hourly_rates' ? 'hourly_rates' : 'room_labels'] };
+  current[room] = type === 'label' ? val : parseFloat(val)||0;
+  settings[key === 'room_rates' ? 'room_rates' : key === 'hourly_rates' ? 'hourly_rates' : 'room_labels'] = current;
+  await saveSetting(key, current);
+  if(type === 'label') renderRooms();
+}
+
+// ─── ACTIVE BOOKING FOR ROOM ──────────────────────────────
+function getBookingForRoom(room) {
+  const today = todayStr();
+  return bookings.find(b => {
+    if(b.room !== room) return false;
+    if(b.stay_type === 'hourly') return b.date === today;
+    return b.checkin <= today && b.checkout > today;
+  }) || null;
+}
+
+// ─── RENDER ROOMS ─────────────────────────────────────────
+function renderRooms() {
+  const grid = document.getElementById('rooms-grid');
+  const today = todayStr();
+  grid.innerHTML = '';
+  ROOMS.forEach((room, i) => {
+    const b = getBookingForRoom(room);
+    let cls = '', body = '';
+    if(b) {
+      if(b.stay_type === 'nightly' && b.checkin === today) cls = 'checkin-today';
+      else if(b.stay_type === 'nightly' && b.checkout === today) cls = 'checkout-today';
+      else cls = 'occupied';
+      const payClass = {paid:'pay-paid',pending:'pay-pending',auth:'pay-auth',noshow:'pay-noshow'}[b.payment]||'pay-pending';
+      const payLabel = {paid:'Paid',pending:'Pending',auth:'Card Auth',noshow:'No Show'}[b.payment]||'';
+      const timeInfo = b.stay_type === 'hourly'
+        ? `${b.time_in}–${b.time_out} <b style="color:var(--accent)">${b.hours}h</b>`
+        : `${fmtDate(b.checkin)} → ${fmtDate(b.checkout)}`;
+      body = `<div class="guest-name">${b.guest}</div>
+        <div class="room-meta">${timeInfo}</div>
+        <div class="room-meta"><span class="ota-badge ota-${b.ota}">${b.ota}</span> <span class="pay-badge ${payClass}">${payLabel}</span></div>
+        <div class="room-rate-badge">$${fmt$(b.total_charge)}</div>`;
+    } else {
+      body = `<div class="vacant-label">Vacant — tap to book</div>`;
+    }
+    const card = document.createElement('div');
+    card.className = `room-card ${cls}`;
+    card.style.animationDelay = `${i*0.04}s`;
+    card.onclick = () => openModal(room);
+    card.innerHTML = `
+      <div class="room-header"><div class="room-num">${room}</div><div class="room-status-dot"></div></div>
+      <div class="room-body">
+        <div class="room-type-label">${settings.room_labels[room]||'Standard'}</div>
+        ${body}
+      </div>`;
+    grid.appendChild(card);
+  });
+}
+
+// ─── STATS ────────────────────────────────────────────────
+function updateStats() {
+  const today = todayStr();
+  let occ=0, rev=0, comm=0;
+  bookings.forEach(b => {
+    const active = b.stay_type === 'hourly' ? b.date===today : (b.checkin<=today && b.checkout>today);
+    if(active) { occ++; rev += parseFloat(b.total_charge)||0; comm += parseFloat(b.commission)||0; }
+  });
+  document.getElementById('stat-occ').textContent = occ+'/8';
+  document.getElementById('stat-rev').textContent = shortMoney(rev);
+  document.getElementById('stat-net').textContent = shortMoney(rev-comm);
+  document.getElementById('stat-comm').textContent = '-$'+Math.round(comm);
+}
+
+// ─── TABS ─────────────────────────────────────────────────
+function switchTab(el, tab) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+  el.classList.add('active');
+  document.getElementById('view-'+tab).classList.add('active');
+  if(tab==='bookings') renderBookings();
+  if(tab==='summary') renderSummary();
+  if(tab==='settings') renderSettingsView();
+}
+
+// ─── BOOKINGS LIST ───────────────────────────────────────
+function renderBookings() {
+  const today = todayStr();
+  const list = document.getElementById('bookings-list');
+  const active = bookings.filter(b => b.stay_type==='hourly' ? b.date===today : (b.checkin<=today && b.checkout>today))
+    .sort((a,z) => a.room - z.room);
+  if(!active.length) {
+    list.innerHTML = '<div class="empty-state"><div class="icon">📋</div><p>No bookings today</p></div>';
+    return;
+  }
+  list.innerHTML = active.map(b => {
+    const payClass = {paid:'pay-paid',pending:'pay-pending',auth:'pay-auth',noshow:'pay-noshow'}[b.payment]||'pay-pending';
+    const payLabel = {paid:'Paid',pending:'Pending',auth:'Card Auth',noshow:'No Show'}[b.payment]||'';
+    const timeInfo = b.stay_type==='hourly' ? `${b.time_in}–${b.time_out} (${b.hours}h)` : `${fmtDate(b.checkin)} → ${fmtDate(b.checkout)} (${b.nights}n)`;
+    return `<div class="booking-item" onclick="openModal(${b.room})">
+      <div class="booking-left">
+        <div class="name">${b.guest} <span class="ota-badge ota-${b.ota}">${b.ota}</span></div>
+        <div class="sub">Room ${b.room} · ${timeInfo}</div>
+        <div class="sub" style="margin-top:4px"><span class="pay-badge ${payClass}">${payLabel}</span>${b.booking_id?` · ${b.booking_id}`:''}</div>
+      </div>
+      <div class="booking-right">
+        <div class="amount">$${fmt$(b.total_charge)}</div>
+        <div class="room-lbl">${settings.room_labels[b.room]||'Room'}</div>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+// ─── SUMMARY ─────────────────────────────────────────────
+function renderSummary() {
+  const today = todayStr();
+  let occ=0, rev=0, comm=0;
+  const otaRev={DIR:0,BK:0,WI:0,OTH:0};
+  const roomRev={};
+  ROOMS.forEach(r => roomRev[r]=0);
+
+  bookings.forEach(b => {
+    const active = b.stay_type==='hourly' ? b.date===today : (b.checkin<=today && b.checkout>today);
+    if(active) {
+      occ++; rev+=parseFloat(b.total_charge)||0; comm+=parseFloat(b.commission)||0;
+      otaRev[b.ota]=(otaRev[b.ota]||0)+(parseFloat(b.total_charge)||0);
+      roomRev[b.room]=(roomRev[b.room]||0)+(parseFloat(b.total_charge)||0);
+    }
+  });
+
+  const dateStr = new Date().toLocaleDateString('en-AU',{weekday:'long',day:'numeric',month:'long',year:'numeric'});
+  document.getElementById('sum-main').innerHTML = [
+    ['Date', dateStr, ''],
+    ['Rooms Occupied', `${occ} / 8`, 'accent'],
+    ['Occupancy Rate', `${Math.round(occ/8*100)}%`, ''],
+    ['Gross Revenue', `$${fmt$(rev)}`, 'green'],
+    ['Booking.com Commission', `-$${fmt$(comm)}`, 'red'],
+    ['Net Revenue', `$${fmt$(rev-comm)}`, 'green'],
+  ].map(([k,v,c]) => `<div class="summary-row"><span class="key">${k}</span><span class="val ${c}">${v}</span></div>`).join('');
+
+  const otaNames={DIR:'Direct',BK:'Booking.com',WI:'Walk-in',OTH:'Other'};
+  const otaRows = Object.entries(otaRev).filter(([,v])=>v>0)
+    .map(([k,v]) => `<div class="summary-row"><span class="key"><span class="ota-badge ota-${k}">${k}</span> ${otaNames[k]}</span><span class="val">$${fmt$(v)}</span></div>`).join('');
+  document.getElementById('sum-ota').innerHTML = otaRows || '<div class="summary-row"><span class="key">No bookings yet</span></div>';
+
+  document.getElementById('sum-rooms').innerHTML = ROOMS.map(r => {
+    const b = getBookingForRoom(r);
+    return `<div class="summary-row"><span class="key">Room ${r} <small style="color:var(--muted)">${settings.room_labels[r]||''}</small></span><span class="val ${b?'accent':''}">${b ? b.guest+' · $'+fmt$(b.total_charge) : 'Vacant'}</span></div>`;
+  }).join('');
+}
+
+// ─── SETTINGS VIEW ───────────────────────────────────────
+function renderSettingsView() {
+  document.getElementById('set-name').value = settings.motel_name || '';
+  document.getElementById('set-comm').value = settings.bk_commission || 15;
+  document.getElementById('room-settings').innerHTML = ROOMS.map(r => `
+    <div class="settings-row"><span class="key">Room ${r} Label</span><input type="text" value="${settings.room_labels[r]||'Standard'}" onchange="saveRoomSetting('label',${r},this.value)"></div>
+    <div class="settings-row"><span class="key">Room ${r} — Nightly ($)</span><input type="number" value="${settings.room_rates[r]||120}" min="0" onchange="saveRoomSetting('night',${r},this.value)"></div>
+    <div class="settings-row"><span class="key">Room ${r} — Hourly ($)</span><input type="number" value="${settings.hourly_rates[r]||25}" min="0" onchange="saveRoomSetting('hour',${r},this.value)"></div>
+  `).join('');
+}
+
+// ─── MODAL ────────────────────────────────────────────────
+function openModal(room) {
+  currentRoom = room; editingId = null;
+  const b = getBookingForRoom(room);
+  document.getElementById('modal-title').textContent = `Room ${room} — ${settings.room_labels[room]||'Standard'}`;
+
+  if(b) {
+    editingId = b.id;
+    setStay(b.stay_type||'nightly');
+    document.getElementById('f-guest').value = b.guest||'';
+    document.getElementById('f-ota').value = b.ota||'DIR';
+    document.getElementById('f-payment').value = b.payment||'paid';
+    document.getElementById('f-notes').value = b.notes||'';
+    document.getElementById('f-bookingid').value = b.booking_id||'';
+    if(b.stay_type==='hourly') {
+      document.getElementById('f-timein').value = b.time_in||'';
+      document.getElementById('f-timeout').value = b.time_out||'';
+      document.getElementById('f-hourlyrate').value = b.rate_per_hour||settings.hourly_rates[room]||25;
+      document.getElementById('f-minhours').value = b.min_hours||1;
+    } else {
+      document.getElementById('f-checkin').value = b.checkin||'';
+      document.getElementById('f-checkout').value = b.checkout||'';
+      document.getElementById('f-rate').value = b.rate_per_night||settings.room_rates[room]||120;
+    }
+    document.getElementById('modal-actions').innerHTML = `
+      <button class="btn btn-danger" onclick="clearBooking()">Clear Room</button>
+      <button class="btn btn-primary" id="save-btn" onclick="saveBooking()">Update</button>`;
+  } else {
+    setStay('nightly');
+    document.getElementById('f-guest').value = '';
+    document.getElementById('f-ota').value = 'DIR';
+    document.getElementById('f-payment').value = 'paid';
+    document.getElementById('f-notes').value = '';
+    document.getElementById('f-bookingid').value = '';
+    const today = todayStr();
+    const tom = new Date(); tom.setDate(tom.getDate()+1);
+    document.getElementById('f-checkin').value = today;
+    document.getElementById('f-checkout').value = tom.toISOString().split('T')[0];
+    document.getElementById('f-rate').value = settings.room_rates[room]||120;
+    const now = new Date();
+    const hhmm = t => String(t.getHours()).padStart(2,'0')+':'+String(t.getMinutes()).padStart(2,'0');
+    document.getElementById('f-timein').value = hhmm(now);
+    const later = new Date(now.getTime()+3*3600000);
+    document.getElementById('f-timeout').value = hhmm(later);
+    document.getElementById('f-hourlyrate').value = settings.hourly_rates[room]||25;
+    document.getElementById('f-minhours').value = 1;
+    document.getElementById('modal-actions').innerHTML = `
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="save-btn" onclick="saveBooking()">Save Booking</button>`;
+  }
+  calcTotal();
+  document.getElementById('modal').classList.add('open');
+}
+
+function closeModal() {
+  document.getElementById('modal').classList.remove('open');
+  currentRoom = null; editingId = null;
+}
+
+function outsideClose(e) { if(e.target===document.getElementById('modal')) closeModal(); }
+
+function setStay(type) {
+  stayType = type;
+  document.getElementById('btn-nightly').classList.toggle('active', type==='nightly');
+  document.getElementById('btn-hourly').classList.toggle('active', type==='hourly');
+  document.getElementById('nightly-fields').style.display = type==='nightly' ? '' : 'none';
+  document.getElementById('hourly-fields').style.display = type==='hourly' ? '' : 'none';
+  calcTotal();
+}
+
+function calcTotal() {
+  const comm = settings.bk_commission||15;
+  let total=0, breakdown='';
+  if(stayType==='nightly') {
+    const ci=document.getElementById('f-checkin').value;
+    const co=document.getElementById('f-checkout').value;
+    const rate=parseFloat(document.getElementById('f-rate').value)||0;
+    if(ci&&co&&rate) {
+      const nights=Math.max(0,(new Date(co)-new Date(ci))/86400000);
+      total=nights*rate; breakdown=`${nights} night${nights!==1?'s':''} × $${rate.toFixed(2)}`;
+    }
+  } else {
+    const ti=document.getElementById('f-timein').value;
+    const to=document.getElementById('f-timeout').value;
+    const rate=parseFloat(document.getElementById('f-hourlyrate').value)||0;
+    const minH=parseFloat(document.getElementById('f-minhours').value)||1;
+    if(ti&&to&&rate) {
+      const [h1,m1]=ti.split(':').map(Number), [h2,m2]=to.split(':').map(Number);
+      let mins=(h2*60+m2)-(h1*60+m1); if(mins<0) mins+=1440;
+      const hours=Math.max(minH,Math.ceil(mins/60*2)/2);
+      total=hours*rate; breakdown=`${hours}h × $${rate.toFixed(2)}/hr`;
+    }
+  }
+  document.getElementById('calc-amt').textContent='$'+fmt$(total);
+  document.getElementById('calc-break').textContent=breakdown||'—';
+  const ota=document.getElementById('f-ota').value;
+  if(ota==='BK'&&total>0) {
+    const c=total*(comm/100);
+    document.getElementById('comm-section').style.display='';
+    document.getElementById('comm-val').textContent=`-$${fmt$(c)}`;
+    document.getElementById('net-val').textContent=`$${fmt$(total-c)}`;
+  } else { document.getElementById('comm-section').style.display='none'; }
+}
+
+// ─── SAVE BOOKING ─────────────────────────────────────────
+async function saveBooking() {
+  if(saving) return;
+  const guest=document.getElementById('f-guest').value.trim();
+  if(!guest) { showToast('Please enter a guest name','error'); return; }
+  saving=true;
+  const btn=document.getElementById('save-btn');
+  btn.disabled=true; btn.textContent='Saving…';
+
+  const ota=document.getElementById('f-ota').value;
+  const today=todayStr();
+  const commRate=settings.bk_commission||15;
+  let record = {
+    id: editingId||('b'+Date.now()),
+    room: currentRoom, guest, ota,
+    payment: document.getElementById('f-payment').value,
+    notes: document.getElementById('f-notes').value,
+    booking_id: document.getElementById('f-bookingid').value,
+    stay_type: stayType,
+  };
+
+  if(stayType==='nightly') {
+    const checkin=document.getElementById('f-checkin').value;
+    const checkout=document.getElementById('f-checkout').value;
+    if(!checkin||!checkout) { showToast('Please enter dates','error'); saving=false; btn.disabled=false; btn.textContent='Save Booking'; return; }
+    const nights=Math.max(0,(new Date(checkout)-new Date(checkin))/86400000);
+    const rate=parseFloat(document.getElementById('f-rate').value)||0;
+    const total=nights*rate;
+    const comm=ota==='BK' ? total*(commRate/100) : 0;
+    record={...record, checkin, checkout, nights, rate_per_night:rate, total_charge:total, commission:comm, net_revenue:total-comm, date:checkin};
+  } else {
+    const ti=document.getElementById('f-timein').value;
+    const to=document.getElementById('f-timeout').value;
+    const rate=parseFloat(document.getElementById('f-hourlyrate').value)||0;
+    const minH=parseFloat(document.getElementById('f-minhours').value)||1;
+    if(!ti||!to) { showToast('Please enter times','error'); saving=false; btn.disabled=false; btn.textContent='Save Booking'; return; }
+    const [h1,m1]=ti.split(':').map(Number),[h2,m2]=to.split(':').map(Number);
+    let mins=(h2*60+m2)-(h1*60+m1); if(mins<0) mins+=1440;
+    const hours=Math.max(minH,Math.ceil(mins/60*2)/2);
+    const total=hours*rate;
+    const comm=ota==='BK' ? total*(commRate/100) : 0;
+    record={...record, date:today, time_in:ti, time_out:to, hours, rate_per_hour:rate, min_hours:minH, total_charge:total, commission:comm, net_revenue:total-comm};
+  }
+
+  setSyncDot('syncing');
+  const { error } = await sb.from('bookings').upsert(record, { onConflict: 'id' });
+  saving=false;
+  if(error) {
+    showToast('Failed to save: '+error.message, 'error');
+    setSyncDot('err'); btn.disabled=false; btn.textContent='Save Booking'; return;
+  }
+  // update local
+  const idx=bookings.findIndex(b=>b.id===record.id);
+  if(idx>=0) bookings[idx]=record; else bookings.unshift(record);
+  setSyncDot('ok');
+  showToast(editingId?'Booking updated ✓':'Room booked ✓','success');
+  closeModal();
+  renderRooms(); updateStats();
+}
+
+// ─── CLEAR BOOKING ────────────────────────────────────────
+async function clearBooking() {
+  if(!editingId||!confirm('Remove this booking?')) return;
+  setSyncDot('syncing');
+  const { error } = await sb.from('bookings').delete().eq('id', editingId);
+  if(error) { showToast('Failed to remove','error'); setSyncDot('err'); return; }
+  bookings = bookings.filter(b=>b.id!==editingId);
+  setSyncDot('ok');
+  showToast('Room cleared ✓','success');
+  closeModal(); renderRooms(); updateStats();
+}
+
+// ─── START ────────────────────────────────────────────────
+init();
+</script>
+</body>
+</html>
